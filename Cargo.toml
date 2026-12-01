@@ -10,6 +10,9 @@ categories = ["embedded", "no-std"]
 
 [dependencies]
 micromath = { version = "2.1", default-features = false }
+# Effect programs follow JavaScript's maths, so they take libm's exact
+# functions rather than micromath's approximations.
+libm = "0.2"
 rand_core = { version = "0.10", default-features = false }
 rand_pcg = { version = "0.10", default-features = false }
 
@@ -24,6 +27,8 @@ heapless = { version = "0.9", optional = true }
 ## `LightingSource` adapter plugging the PaletteFx effects into RMK's
 ## topology-aware lighting engine.
 rmk-lighting = ["dep:rmk", "dep:embassy-sync", "dep:heapless"]
+## The Custom effect, which runs an uploaded effect program (`program`).
+program = []
 
 [build-dependencies]
 toml = { version = "1.1.2", default-features = false, features = ["parse", "serde"] }

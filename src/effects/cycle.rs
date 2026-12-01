@@ -36,11 +36,15 @@ pub enum Effect<const HITS: usize> {
     Keyfall(KeyfallState<HITS>),
     Shockwave(ShockwaveState<HITS>),
     Comet(CometState<HITS>),
+    /// Runs the loaded effect program ([`crate::program`]).
+    #[cfg(feature = "program")]
+    Custom,
 }
 
 impl<const HITS: usize> Effect<HITS> {
     /// Display names in stable index order; `index`/`from_index` and the
     /// next/prev cycle all agree with this ordering.
+    #[cfg(not(feature = "program"))]
     pub const NAMES: [&'static str; 12] = [
         "Gradient",
         "Flow",
@@ -54,6 +58,22 @@ impl<const HITS: usize> Effect<HITS> {
         "Keyfall",
         "Shockwave",
         "Comet",
+    ];
+    #[cfg(feature = "program")]
+    pub const NAMES: [&'static str; 13] = [
+        "Gradient",
+        "Flow",
+        "Vortex",
+        "Sparkle",
+        "Ripple",
+        "Rain",
+        "Reactive",
+        "Crosshair",
+        "Tracer",
+        "Keyfall",
+        "Shockwave",
+        "Comet",
+        "Custom",
     ];
 
     /// Stable index of the Flow effect into [`Self::NAMES`].
@@ -73,6 +93,9 @@ impl<const HITS: usize> Effect<HITS> {
     pub const SHOCKWAVE_INDEX: u8 = 10;
     /// Stable index of the Comet effect into [`Self::NAMES`].
     pub const COMET_INDEX: u8 = 11;
+    /// Stable index of the Custom effect into [`Self::NAMES`].
+    #[cfg(feature = "program")]
+    pub const CUSTOM_INDEX: u8 = 12;
 
     /// Whether the effect at `index` renders a [`RainState`], and therefore
     /// exposes the [`RainParams`] tuning.
@@ -173,6 +196,8 @@ impl<const HITS: usize> Effect<HITS> {
             Self::Keyfall(_) => 9,
             Self::Shockwave(_) => 10,
             Self::Comet(_) => 11,
+            #[cfg(feature = "program")]
+            Self::Custom => 12,
         }
     }
 
@@ -192,6 +217,8 @@ impl<const HITS: usize> Effect<HITS> {
             9 => Self::Keyfall(KeyfallState::new()),
             10 => Self::Shockwave(ShockwaveState::new()),
             11 => Self::Comet(CometState::new()),
+            #[cfg(feature = "program")]
+            12 => Self::Custom,
             _ => return None,
         })
     }
@@ -211,6 +238,8 @@ impl<const HITS: usize> Effect<HITS> {
             Self::Keyfall(s) => s.tick(layout, params, out),
             Self::Shockwave(s) => s.tick(layout, params, out),
             Self::Comet(s) => s.tick(layout, params, out),
+            #[cfg(feature = "program")]
+            Self::Custom => custom_hsv(layout, params, out),
         }
     }
 
@@ -234,6 +263,14 @@ impl<const HITS: usize> Effect<HITS> {
         }
     }
 
+    /// Whether this is the Custom effect, which renders colour directly.
+    pub const fn is_custom(&self) -> bool {
+        #[cfg(feature = "program")]
+        return matches!(self, Self::Custom);
+        #[cfg(not(feature = "program"))]
+        false
+    }
+
     /// Switch to the next effect in the cycle. `ripple_seed` seeds the
     /// Ripple drop-placement RNG so its first drop lands on a different
     /// key each time Ripple is cycled to; pass the current time.
@@ -250,14 +287,24 @@ impl<const HITS: usize> Effect<HITS> {
             Self::Tracer(_) => Self::Keyfall(KeyfallState::new()),
             Self::Keyfall(_) => Self::Shockwave(ShockwaveState::new()),
             Self::Shockwave(_) => Self::Comet(CometState::new()),
+            #[cfg(not(feature = "program"))]
             Self::Comet(_) => Self::Gradient,
+            #[cfg(feature = "program")]
+            Self::Comet(_) => Self::Custom,
+            #[cfg(feature = "program")]
+            Self::Custom => Self::Gradient,
         };
     }
 
     /// Switch to the previous effect in the cycle; see [`Effect::next`].
     pub fn prev(&mut self, ripple_seed: u64) {
         *self = match self {
+            #[cfg(not(feature = "program"))]
             Self::Gradient => Self::Comet(CometState::new()),
+            #[cfg(feature = "program")]
+            Self::Gradient => Self::Custom,
+            #[cfg(feature = "program")]
+            Self::Custom => Self::Comet(CometState::new()),
             Self::Comet(_) => Self::Shockwave(ShockwaveState::new()),
             Self::Shockwave(_) => Self::Keyfall(KeyfallState::new()),
             Self::Keyfall(_) => Self::Tracer(TracerState::new()),
@@ -287,6 +334,28 @@ impl<const HITS: usize> Effect<HITS> {
             _ => return false,
         }
         true
+    }
+}
+
+/// The Custom effect through the HSV interface, for callers outside a stack.
+#[cfg(feature = "program")]
+fn custom_hsv<L: LedLayout>(layout: &L, params: FrameParams<'_>, out: &mut [Hsv]) {
+    out.fill(Hsv::default());
+    if let Some(program) = params.program {
+        crate::program::render(
+            program,
+            layout,
+            params.timer_ms,
+            params.speed,
+            |index, c| {
+                let k = c.a * params.val as f32 / 255.0;
+                out[index] = crate::color::rgb_to_hsv(Rgb::new(
+                    (c.r * k) as u8,
+                    (c.g * k) as u8,
+                    (c.b * k) as u8,
+                ));
+            },
+        );
     }
 }
 
@@ -339,14 +408,48 @@ impl<const HITS: usize> EffectStack<HITS> {
         scratch: &mut [Hsv],
         out: &mut [Rgb],
     ) {
-        self.primary.tick(layout, params, scratch);
-        for (target, &pixel) in out.iter_mut().zip(scratch.iter()) {
-            *target = hsv_to_rgb(pixel);
+        if self.primary.is_custom() {
+            out.fill(Rgb::default());
+            if let Some(program) = params.program {
+                crate::program::render(
+                    program,
+                    layout,
+                    params.timer_ms,
+                    params.speed,
+                    |index, c| {
+                        let k = c.a * params.val as f32 / 255.0;
+                        out[index] = Rgb::new((c.r * k) as u8, (c.g * k) as u8, (c.b * k) as u8);
+                    },
+                );
+            }
+        } else {
+            self.primary.tick(layout, params, scratch);
+            for (target, &pixel) in out.iter_mut().zip(scratch.iter()) {
+                *target = hsv_to_rgb(pixel);
+            }
         }
 
         let Some(overlay) = self.overlay.as_mut() else {
             return;
         };
+        // The program's opacity is the overlay's coverage, its colour at the
+        // stack's brightness.
+        if overlay.is_custom() {
+            if let Some(program) = params.program {
+                crate::program::render(
+                    program,
+                    layout,
+                    params.timer_ms,
+                    params.speed,
+                    |index, c| {
+                        let k = params.val as f32 / 255.0;
+                        let color = Rgb::new((c.r * k) as u8, (c.g * k) as u8, (c.b * k) as u8);
+                        out[index] = blend_rgb(out[index], color, (c.a * 255.0) as u8);
+                    },
+                );
+            }
+            return;
+        }
         let overlay_params = FrameParams { val: 255, ..params };
         overlay.tick_layer(layout, overlay_params, scratch);
         for (target, &pixel) in out.iter_mut().zip(scratch.iter()) {
@@ -391,6 +494,7 @@ mod tests {
             sat: 255,
             val: 255,
             timer_ms,
+            program: None,
         }
     }
 
