@@ -263,6 +263,8 @@ static EFFECT_PARAMS: [&[ExtensionParamSpec]; EFFECT_COUNT] = [
     &KEYFALL_PARAM_SPECS, // Keyfall
     &[], // Shockwave
     &COMET_PARAM_SPECS, // Comet
+    #[cfg(feature = "program")]
+    &[], // Custom
 ];
 
 /// Pending key-reactive effect LED indices. `HITS` bounds how many un-drained
@@ -292,6 +294,63 @@ impl<const HITS: usize> Default for HitQueue<HITS> {
     }
 }
 
+/// The effect program the Custom effect runs, shared between whoever loads
+/// programs (a host upload, or a copy from the other half) and the sources
+/// that render them. Each source keeps its own copy, taken when the program
+/// changes, so rendering never holds this lock.
+#[cfg(feature = "program")]
+pub struct ProgramSlot {
+    inner: BlockingMutex<CriticalSectionRawMutex, RefCell<(u32, Option<crate::program::Program>)>>,
+}
+
+#[cfg(feature = "program")]
+impl ProgramSlot {
+    pub const fn new() -> Self {
+        Self {
+            inner: BlockingMutex::new(RefCell::new((0, None))),
+        }
+    }
+
+    /// Validate and load `bytes`; an empty slice unloads the program.
+    pub fn install(&self, bytes: &[u8]) -> Result<(), crate::program::ProgramError> {
+        let program = if bytes.is_empty() {
+            None
+        } else {
+            Some(crate::program::Program::load(bytes)?)
+        };
+        self.inner.lock(|slot| {
+            let mut slot = slot.borrow_mut();
+            slot.0 = slot.0.wrapping_add(1);
+            slot.1 = program;
+        });
+        Ok(())
+    }
+
+    /// Call `f` with the loaded program, if any, under the slot's lock; keep
+    /// `f` short, as rendering halves wait on it.
+    pub fn with_program<R>(&self, f: impl FnOnce(Option<&crate::program::Program>) -> R) -> R {
+        self.inner.lock(|slot| f(slot.borrow().1.as_ref()))
+    }
+
+    /// Copy the program into `into` if it changed since generation `seen`.
+    fn refresh(&self, seen: &mut u32, into: &mut Option<crate::program::Program>) {
+        self.inner.lock(|slot| {
+            let slot = slot.borrow();
+            if slot.0 != *seen {
+                *seen = slot.0;
+                into.clone_from(&slot.1);
+            }
+        });
+    }
+}
+
+#[cfg(feature = "program")]
+impl Default for ProgramSlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Dense extension source running the PaletteFx effects over all `N` LEDs.
 pub struct PaletteFxSource<L: LedLayout, const N: usize, const HITS: usize = 16> {
     layout: L,
@@ -312,6 +371,10 @@ pub struct PaletteFxSource<L: LedLayout, const N: usize, const HITS: usize = 16>
     scratch: [Hsv; N],
     frame: [Rgb; N],
     last_now_ms: u64,
+    #[cfg(feature = "program")]
+    program_slot: Option<(&'static ProgramSlot, u32)>,
+    #[cfg(feature = "program")]
+    program: Option<crate::program::Program>,
 }
 
 impl<L: LedLayout, const N: usize, const HITS: usize> PaletteFxSource<L, N, HITS> {
@@ -411,9 +474,22 @@ impl<L: LedLayout, const N: usize, const HITS: usize> PaletteFxSource<L, N, HITS
             scratch: [Hsv::default(); N],
             frame: [Rgb::default(); N],
             last_now_ms: 0,
+            #[cfg(feature = "program")]
+            program_slot: None,
+            #[cfg(feature = "program")]
+            program: None,
         };
         source.sync_effect_params();
         source
+    }
+
+    /// Take the Custom effect's program from `slot`.
+    #[cfg(feature = "program")]
+    pub fn with_program_slot(mut self, slot: &'static ProgramSlot) -> Self {
+        // Generation 0 is the empty slot, so the first frame copies whatever
+        // was loaded before this source existed.
+        self.program_slot = Some((slot, u32::MAX));
+        self
     }
 
     /// Push the stored tuning of the active effect into its freshly built
@@ -447,6 +523,14 @@ impl<L: LedLayout, const N: usize, const HITS: usize> PaletteFxSource<L, N, HITS
                     .record_hit(&self.layout, led as usize, now_ms as u32);
             }
         });
+        #[cfg(feature = "program")]
+        if let Some((slot, seen)) = self.program_slot.as_mut() {
+            slot.refresh(seen, &mut self.program);
+        }
+        #[cfg(feature = "program")]
+        let program = self.program.as_ref();
+        #[cfg(not(feature = "program"))]
+        let program = None;
         self.effects.tick(
             &self.layout,
             FrameParams {
@@ -455,6 +539,7 @@ impl<L: LedLayout, const N: usize, const HITS: usize> PaletteFxSource<L, N, HITS
                 sat: 255,
                 val: self.val,
                 timer_ms: now_ms as u32,
+                program,
             },
             &mut self.scratch,
             &mut self.frame,

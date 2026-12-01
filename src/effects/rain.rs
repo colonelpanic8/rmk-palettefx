@@ -492,6 +492,7 @@ mod tests {
             sat: 255,
             val: 255,
             timer_ms,
+            program: None,
         }
     }
 
@@ -720,6 +721,7 @@ mod tests {
                     sat: 255,
                     val: 255,
                     timer_ms: step * 100,
+                    program: None,
                 },
                 &mut rng,
                 &mut out,

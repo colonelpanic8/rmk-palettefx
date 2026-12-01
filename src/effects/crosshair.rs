@@ -495,6 +495,7 @@ mod tests {
             sat: 220,
             val: 255,
             timer_ms,
+            program: None,
         }
     }
 

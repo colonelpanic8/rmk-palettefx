@@ -48,6 +48,7 @@
 //!         sat: 255,
 //!         val: 255,
 //!         timer_ms: 0,
+//!         program: None,
 //!     },
 //!     &mut frame,
 //! );
@@ -65,6 +66,7 @@ pub mod effects;
 pub mod layout;
 pub mod math;
 pub mod palette;
+pub mod program;
 #[cfg(feature = "rmk-lighting")]
 pub mod rmk_lighting;
 pub mod time;
