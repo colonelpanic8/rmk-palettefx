@@ -44,7 +44,7 @@ pub enum Effect<const HITS: usize> {
 impl<const HITS: usize> Effect<HITS> {
     /// Display names in stable index order; `index`/`from_index` and the
     /// next/prev cycle all agree with this ordering.
-#[cfg(not(feature = "program"))]
+    #[cfg(not(feature = "program"))]
     pub const NAMES: [&'static str; 12] = [
         "Gradient",
         "Flow",
@@ -342,10 +342,20 @@ impl<const HITS: usize> Effect<HITS> {
 fn custom_hsv<L: LedLayout>(layout: &L, params: FrameParams<'_>, out: &mut [Hsv]) {
     out.fill(Hsv::default());
     if let Some(program) = params.program {
-        crate::program::render(program, layout, params.timer_ms, params.speed, |index, c| {
-            let k = c.a * params.val as f32 / 255.0;
-            out[index] = crate::color::rgb_to_hsv(Rgb::new((c.r * k) as u8, (c.g * k) as u8, (c.b * k) as u8));
-        });
+        crate::program::render(
+            program,
+            layout,
+            params.timer_ms,
+            params.speed,
+            |index, c| {
+                let k = c.a * params.val as f32 / 255.0;
+                out[index] = crate::color::rgb_to_hsv(Rgb::new(
+                    (c.r * k) as u8,
+                    (c.g * k) as u8,
+                    (c.b * k) as u8,
+                ));
+            },
+        );
     }
 }
 
@@ -401,10 +411,16 @@ impl<const HITS: usize> EffectStack<HITS> {
         if self.primary.is_custom() {
             out.fill(Rgb::default());
             if let Some(program) = params.program {
-                crate::program::render(program, layout, params.timer_ms, params.speed, |index, c| {
-                    let k = c.a * params.val as f32 / 255.0;
-                    out[index] = Rgb::new((c.r * k) as u8, (c.g * k) as u8, (c.b * k) as u8);
-                });
+                crate::program::render(
+                    program,
+                    layout,
+                    params.timer_ms,
+                    params.speed,
+                    |index, c| {
+                        let k = c.a * params.val as f32 / 255.0;
+                        out[index] = Rgb::new((c.r * k) as u8, (c.g * k) as u8, (c.b * k) as u8);
+                    },
+                );
             }
         } else {
             self.primary.tick(layout, params, scratch);
@@ -420,11 +436,17 @@ impl<const HITS: usize> EffectStack<HITS> {
         // stack's brightness.
         if overlay.is_custom() {
             if let Some(program) = params.program {
-                crate::program::render(program, layout, params.timer_ms, params.speed, |index, c| {
-                    let k = params.val as f32 / 255.0;
-                    let color = Rgb::new((c.r * k) as u8, (c.g * k) as u8, (c.b * k) as u8);
-                    out[index] = blend_rgb(out[index], color, (c.a * 255.0) as u8);
-                });
+                crate::program::render(
+                    program,
+                    layout,
+                    params.timer_ms,
+                    params.speed,
+                    |index, c| {
+                        let k = params.val as f32 / 255.0;
+                        let color = Rgb::new((c.r * k) as u8, (c.g * k) as u8, (c.b * k) as u8);
+                        out[index] = blend_rgb(out[index], color, (c.a * 255.0) as u8);
+                    },
+                );
             }
             return;
         }

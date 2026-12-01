@@ -19,7 +19,6 @@
 //! | 12 | code length as `u16` |
 //! | 14 | constants, `f32` each, then the code |
 
-
 /// Largest program, header included.
 pub const PROGRAM_MAX: usize = 1024;
 /// Most locals a program may declare.
@@ -120,7 +119,8 @@ fn operand_len(opcode: u8) -> Option<usize> {
     Some(match opcode {
         CONST | LOAD | STORE | INPUT => 1,
         JMP | JZ | JNZ => 2,
-        HALT | DUP | POP | ADD | SUB | MUL | DIV | MOD | NEG | LT | LE | GT | GE | EQ | NE | NOT => 0,
+        HALT | DUP | POP | ADD | SUB | MUL | DIV | MOD | NEG | LT | LE | GT | GE | EQ | NE
+        | NOT => 0,
         SIN | COS | TAN | ASIN | ACOS | ATAN | ATAN2 | SQRT | POW | EXP | LOG | ABS | FLOOR => 0,
         CEIL | ROUND | TRUNC | SIGN | MIN | MAX | RET_RGBA | RET_HSLA => 0,
         _ => return None,
@@ -184,7 +184,8 @@ impl Program {
                 // Landing exactly on the end is allowed: it leaves the LED unlit.
                 let inside = target >= 0
                     && (target as usize == code.len()
-                        || ((target as usize) < code.len() && starts[target as usize / 32] & (1 << (target as usize % 32)) != 0));
+                        || ((target as usize) < code.len()
+                            && starts[target as usize / 32] & (1 << (target as usize % 32)) != 0));
                 if !inside {
                     return Err(ProgramError::Jump { at: at as u16 });
                 }
@@ -214,7 +215,12 @@ impl Program {
 
     fn constant(&self, index: u8) -> f32 {
         let at = HEADER + index as usize * 4;
-        f32::from_le_bytes([self.bytes[at], self.bytes[at + 1], self.bytes[at + 2], self.bytes[at + 3]])
+        f32::from_le_bytes([
+            self.bytes[at],
+            self.bytes[at + 1],
+            self.bytes[at + 2],
+            self.bytes[at + 3],
+        ])
     }
 
     /// The program's colour for an LED at (`nx`, `ny`), 0–1 across and down
@@ -223,46 +229,12 @@ impl Program {
         let code = &self.bytes[self.code_start as usize..self.len as usize];
         let inputs = [nx, ny, t];
         let mut locals = [0f32; MAX_LOCALS];
-        let mut stack = [0f32; STACK_DEPTH];
-        let mut depth = 0usize;
+        let mut stack = Stack {
+            values: [0f32; STACK_DEPTH],
+            depth: 0,
+        };
         let mut pc = 0usize;
         let mut budget = BUDGET;
-
-        macro_rules! pop {
-            () => {{
-                if depth == 0 {
-                    return None;
-                }
-                depth -= 1;
-                stack[depth]
-            }};
-        }
-        macro_rules! push {
-            ($value:expr) => {{
-                let value = $value;
-                if depth == STACK_DEPTH {
-                    return None;
-                }
-                stack[depth] = value;
-                depth += 1;
-            }};
-        }
-        macro_rules! unary {
-            ($f:expr) => {{
-                let a = pop!();
-                push!($f(a));
-            }};
-        }
-        macro_rules! binary {
-            ($f:expr) => {{
-                let b = pop!();
-                let a = pop!();
-                push!($f(a, b));
-            }};
-        }
-        let truth = |value: f32| value != 0.0 && !value.is_nan();
-        let flag = |value: bool| if value { 1.0 } else { 0.0 };
-
         while pc < code.len() {
             budget = budget.checked_sub(1)?;
             let opcode = code[pc];
@@ -270,76 +242,141 @@ impl Program {
             pc += 1 + operand_len(opcode).unwrap_or(0);
             match opcode {
                 op::HALT => return None,
-                op::CONST => push!(self.constant(operand)),
-                op::LOAD => push!(locals[operand as usize]),
-                op::STORE => locals[operand as usize] = pop!(),
-                op::INPUT => push!(inputs[operand as usize]),
+                op::CONST => stack.push(self.constant(operand))?,
+                op::LOAD => stack.push(locals[operand as usize])?,
+                op::STORE => locals[operand as usize] = stack.pop()?,
+                op::INPUT => stack.push(inputs[operand as usize])?,
                 op::DUP => {
-                    let a = pop!();
-                    push!(a);
-                    push!(a);
+                    let a = stack.pop()?;
+                    stack.push(a)?;
+                    stack.push(a)?;
                 }
                 op::POP => {
-                    pop!();
+                    stack.pop()?;
                 }
-                op::ADD => binary!(|a: f32, b: f32| a + b),
-                op::SUB => binary!(|a: f32, b: f32| a - b),
-                op::MUL => binary!(|a: f32, b: f32| a * b),
-                op::DIV => binary!(|a: f32, b: f32| a / b),
-                op::MOD => binary!(libm::fmodf),
-                op::NEG => unary!(|a: f32| -a),
-                op::LT => binary!(|a: f32, b: f32| flag(a < b)),
-                op::LE => binary!(|a: f32, b: f32| flag(a <= b)),
-                op::GT => binary!(|a: f32, b: f32| flag(a > b)),
-                op::GE => binary!(|a: f32, b: f32| flag(a >= b)),
-                op::EQ => binary!(|a: f32, b: f32| flag(a == b)),
-                op::NE => binary!(|a: f32, b: f32| flag(a != b)),
-                op::NOT => unary!(|a: f32| flag(!truth(a))),
-                op::SIN => unary!(|a: f32| libm::sinf(a)),
-                op::COS => unary!(|a: f32| libm::cosf(a)),
-                op::TAN => unary!(|a: f32| libm::tanf(a)),
-                op::ASIN => unary!(|a: f32| libm::asinf(a)),
-                op::ACOS => unary!(|a: f32| libm::acosf(a)),
-                op::ATAN => unary!(|a: f32| libm::atanf(a)),
-                op::ATAN2 => binary!(|y: f32, x: f32| libm::atan2f(y, x)),
-                op::SQRT => unary!(|a: f32| if a < 0.0 { f32::NAN } else { libm::sqrtf(a) }),
-                op::POW => binary!(pow),
-                op::EXP => unary!(|a: f32| libm::expf(a)),
-                op::LOG => unary!(|a: f32| if a < 0.0 { f32::NAN } else if a == 0.0 { f32::NEG_INFINITY } else { libm::logf(a) }),
-                op::ABS => unary!(|a: f32| libm::fabsf(a)),
-                op::FLOOR => unary!(|a: f32| libm::floorf(a)),
-                op::CEIL => unary!(|a: f32| libm::ceilf(a)),
-                op::ROUND => unary!(|a: f32| libm::floorf(a + 0.5)),
-                op::TRUNC => unary!(|a: f32| libm::truncf(a)),
-                op::SIGN => unary!(|a: f32| if a > 0.0 { 1.0 } else if a < 0.0 { -1.0 } else { a }),
-                op::MIN => binary!(|a: f32, b: f32| if a.is_nan() || b.is_nan() { f32::NAN } else if a < b { a } else { b }),
-                op::MAX => binary!(|a: f32, b: f32| if a.is_nan() || b.is_nan() { f32::NAN } else if a > b { a } else { b }),
                 op::JMP => pc = jump_target(code, pc - 3) as usize,
                 op::JZ | op::JNZ => {
-                    let taken = truth(pop!()) == (opcode == op::JNZ);
-                    if taken {
+                    if truth(stack.pop()?) == (opcode == op::JNZ) {
                         pc = jump_target(code, pc - 3) as usize;
                     }
                 }
-                op::RET_RGBA => {
-                    let a = pop!();
-                    let b = pop!();
-                    let g = pop!();
-                    let r = pop!();
+                op::RET_RGBA | op::RET_HSLA => {
+                    let a = stack.pop()?;
+                    let z = stack.pop()?;
+                    let y = stack.pop()?;
+                    let x = stack.pop()?;
+                    let (r, g, b) = if opcode == op::RET_HSLA {
+                        hsl_to_rgb(x, y, z)?
+                    } else {
+                        (x, y, z)
+                    };
                     return color(r, g, b, a);
                 }
-                op::RET_HSLA => {
-                    let a = pop!();
-                    let l = pop!();
-                    let s = pop!();
-                    let h = pop!();
-                    let (r, g, b) = hsl_to_rgb(h, s, l)?;
-                    return color(r, g, b, a);
+                op::ADD..=op::MOD | op::LT..=op::NE | op::ATAN2 | op::POW | op::MIN | op::MAX => {
+                    let b = stack.pop()?;
+                    let a = stack.pop()?;
+                    stack.push(binary(opcode, a, b))?;
                 }
-                _ => return None,
+                _ => {
+                    let a = stack.pop()?;
+                    stack.push(unary(opcode, a))?;
+                }
             }
         }
         None
+    }
+}
+
+struct Stack {
+    values: [f32; STACK_DEPTH],
+    depth: usize,
+}
+
+impl Stack {
+    fn push(&mut self, value: f32) -> Option<()> {
+        *self.values.get_mut(self.depth)? = value;
+        self.depth += 1;
+        Some(())
+    }
+
+    fn pop(&mut self) -> Option<f32> {
+        self.depth = self.depth.checked_sub(1)?;
+        Some(self.values[self.depth])
+    }
+}
+
+fn truth(value: f32) -> bool {
+    value != 0.0 && !value.is_nan()
+}
+
+fn flag(value: bool) -> f32 {
+    if value { 1.0 } else { 0.0 }
+}
+
+#[inline(never)]
+fn binary(opcode: u8, a: f32, b: f32) -> f32 {
+    match opcode {
+        op::ADD => a + b,
+        op::SUB => a - b,
+        op::MUL => a * b,
+        op::DIV => a / b,
+        op::MOD => libm::fmodf(a, b),
+        op::LT => flag(a < b),
+        op::LE => flag(a <= b),
+        op::GT => flag(a > b),
+        op::GE => flag(a >= b),
+        op::EQ => flag(a == b),
+        op::NE => flag(a != b),
+        op::ATAN2 => libm::atan2f(a, b),
+        op::POW => pow(a, b),
+        op::MIN if a.is_nan() || b.is_nan() => f32::NAN,
+        op::MIN => {
+            if a < b {
+                a
+            } else {
+                b
+            }
+        }
+        op::MAX if a.is_nan() || b.is_nan() => f32::NAN,
+        _ => {
+            if a > b {
+                a
+            } else {
+                b
+            }
+        }
+    }
+}
+
+/// Every one-operand opcode; validation leaves no other opcode for here.
+#[inline(never)]
+fn unary(opcode: u8, a: f32) -> f32 {
+    match opcode {
+        op::NEG => -a,
+        op::NOT => flag(!truth(a)),
+        op::SIN => libm::sinf(a),
+        op::COS => libm::cosf(a),
+        op::TAN => libm::tanf(a),
+        op::ASIN => libm::asinf(a),
+        op::ACOS => libm::acosf(a),
+        op::ATAN => libm::atanf(a),
+        op::SQRT => libm::sqrtf(a),
+        op::EXP => libm::expf(a),
+        op::LOG => libm::logf(a),
+        op::ABS => libm::fabsf(a),
+        op::FLOOR => libm::floorf(a),
+        op::CEIL => libm::ceilf(a),
+        op::ROUND => libm::floorf(a + 0.5),
+        op::TRUNC => libm::truncf(a),
+        _ => {
+            if a > 0.0 {
+                1.0
+            } else if a < 0.0 {
+                -1.0
+            } else {
+                a
+            }
+        }
     }
 }
 
@@ -408,7 +445,11 @@ pub fn crc32(bytes: &[u8]) -> u32 {
     for &byte in bytes {
         crc ^= byte as u32;
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -444,7 +485,13 @@ pub fn render<L: crate::layout::LedLayout>(
         max_x = max_x.max(x);
         max_y = max_y.max(y);
     }
-    let scale = |value: u8, max: u8| if max == 0 { 0.0 } else { value as f32 / max as f32 };
+    let scale = |value: u8, max: u8| {
+        if max == 0 {
+            0.0
+        } else {
+            value as f32 / max as f32
+        }
+    };
     let t = program_time(timer_ms, speed, program.loop_ms());
     for index in 0..layout.count() {
         let (x, y) = layout.position(index);
@@ -487,12 +534,32 @@ mod tests {
     #[test]
     fn returns_hsl_and_rgba_colours() {
         // hsl(120, 100%, 50%)
-        let green = load(&[120.0, 100.0, 50.0, 1.0], 0, &[CONST, 0, CONST, 1, CONST, 2, CONST, 3, RET_HSLA]).unwrap();
+        let green = load(
+            &[120.0, 100.0, 50.0, 1.0],
+            0,
+            &[CONST, 0, CONST, 1, CONST, 2, CONST, 3, RET_HSLA],
+        )
+        .unwrap();
         let c = green.eval(0.0, 0.0, 0.0).unwrap();
         assert!((c.r - 0.0).abs() < 0.01 && (c.g - 255.0).abs() < 0.01 && c.b.abs() < 0.01);
         // rgba(nx * 255, 300, -5, 2): channels clamp.
-        let rgba = load(&[255.0, 300.0, -5.0, 2.0], 0, &[INPUT, 0, CONST, 0, MUL, CONST, 1, CONST, 2, CONST, 3, RET_RGBA]).unwrap();
-        assert_eq!(rgba.eval(0.5, 0.0, 0.0), Some(Rgba { r: 127.5, g: 255.0, b: 0.0, a: 1.0 }));
+        let rgba = load(
+            &[255.0, 300.0, -5.0, 2.0],
+            0,
+            &[
+                INPUT, 0, CONST, 0, MUL, CONST, 1, CONST, 2, CONST, 3, RET_RGBA,
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            rgba.eval(0.5, 0.0, 0.0),
+            Some(Rgba {
+                r: 127.5,
+                g: 255.0,
+                b: 0.0,
+                a: 1.0
+            })
+        );
     }
 
     #[test]
@@ -509,20 +576,37 @@ mod tests {
             HALT,
         ];
         let p = load(&[0.0, 5.0, 1.0, 4.0, 255.0], 1, &code).unwrap();
-        assert_eq!(p.eval(0.0, 0.0, 0.0), Some(Rgba { r: 255.0, g: 0.0, b: 0.0, a: 1.0 }));
+        assert_eq!(
+            p.eval(0.0, 0.0, 0.0),
+            Some(Rgba {
+                r: 255.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0
+            })
+        );
     }
 
     #[test]
     fn javascript_remainder_rounding_and_nan() {
-        let eval1 = |code: &[u8], consts: &[f32]| load(consts, 0, code).unwrap().eval(0.0, 0.0, 0.0).map(|c| c.r);
+        let eval1 = |code: &[u8], consts: &[f32]| {
+            load(consts, 0, code)
+                .unwrap()
+                .eval(0.0, 0.0, 0.0)
+                .map(|c| c.r)
+        };
         // -7 % 3 = -1 in JavaScript; clamps to 0. 7.5 % 2 = 1.5.
-        let rem = [CONST, 0, CONST, 1, MOD, CONST, 2, CONST, 2, CONST, 2, RET_RGBA];
+        let rem = [
+            CONST, 0, CONST, 1, MOD, CONST, 2, CONST, 2, CONST, 2, RET_RGBA,
+        ];
         assert_eq!(eval1(&rem, &[7.5, 2.0, 1.0]), Some(1.5));
         // Math.round(-2.5) = -2: |-2| via abs.
         let round = [CONST, 0, ROUND, ABS, CONST, 1, CONST, 1, CONST, 1, RET_RGBA];
         assert_eq!(eval1(&round, &[-2.5, 1.0]), Some(2.0));
         // x % 0 is NaN, which leaves the LED unlit.
-        let nan = [CONST, 0, CONST, 1, MOD, CONST, 0, CONST, 0, CONST, 0, RET_RGBA];
+        let nan = [
+            CONST, 0, CONST, 1, MOD, CONST, 0, CONST, 0, CONST, 0, RET_RGBA,
+        ];
         assert_eq!(eval1(&nan, &[1.0, 0.0]), None);
     }
 
@@ -536,21 +620,48 @@ mod tests {
 
     #[test]
     fn refuses_malformed_programs() {
-        assert_eq!(load(&[], 0, &[0x7F]).err(), Some(ProgramError::Opcode { at: 0 }));
-        assert_eq!(load(&[], 0, &[CONST]).err(), Some(ProgramError::Opcode { at: 0 }));
-        assert_eq!(load(&[1.0], 0, &[CONST, 1]).err(), Some(ProgramError::Operand { at: 0 }));
-        assert_eq!(load(&[], 1, &[LOAD, 1]).err(), Some(ProgramError::Operand { at: 0 }));
-        assert_eq!(load(&[], 0, &[INPUT, 3]).err(), Some(ProgramError::Operand { at: 0 }));
+        assert_eq!(
+            load(&[], 0, &[0x7F]).err(),
+            Some(ProgramError::Opcode { at: 0 })
+        );
+        assert_eq!(
+            load(&[], 0, &[CONST]).err(),
+            Some(ProgramError::Opcode { at: 0 })
+        );
+        assert_eq!(
+            load(&[1.0], 0, &[CONST, 1]).err(),
+            Some(ProgramError::Operand { at: 0 })
+        );
+        assert_eq!(
+            load(&[], 1, &[LOAD, 1]).err(),
+            Some(ProgramError::Operand { at: 0 })
+        );
+        assert_eq!(
+            load(&[], 0, &[INPUT, 3]).err(),
+            Some(ProgramError::Operand { at: 0 })
+        );
         // Into the middle of CONST's operand, and past the end.
-        assert_eq!(load(&[1.0], 0, &[JMP, 1, 0, CONST, 0]).err(), Some(ProgramError::Jump { at: 0 }));
-        assert_eq!(load(&[], 0, &[JMP, 1, 0]).err(), Some(ProgramError::Jump { at: 0 }));
+        assert_eq!(
+            load(&[1.0], 0, &[JMP, 1, 0, CONST, 0]).err(),
+            Some(ProgramError::Jump { at: 0 })
+        );
+        assert_eq!(
+            load(&[], 0, &[JMP, 1, 0]).err(),
+            Some(ProgramError::Jump { at: 0 })
+        );
         assert!(load(&[], 0, &[JMP, 0, 0]).is_ok());
         assert_eq!(load(&[], 65, &[HALT]).err(), Some(ProgramError::TooLarge));
         let bytes = program(&[], 0, 0, &[HALT]);
-        assert_eq!(Program::load(&bytes[..HEADER]).err(), Some(ProgramError::Header));
+        assert_eq!(
+            Program::load(&bytes[..HEADER]).err(),
+            Some(ProgramError::Header)
+        );
         let mut wrong = bytes;
         wrong[0] = b'X';
-        assert_eq!(Program::load(&wrong[..HEADER + 1]).err(), Some(ProgramError::Header));
+        assert_eq!(
+            Program::load(&wrong[..HEADER + 1]).err(),
+            Some(ProgramError::Header)
+        );
     }
 
     #[test]

@@ -98,7 +98,11 @@ pub fn rgb_to_hsv(rgb: Rgb) -> Hsv {
     } else {
         (5, false, b)
     };
-    let remainder = if rising { (ramp - p) * 240 / span } else { (v - ramp) * 240 / span };
+    let remainder = if rising {
+        (ramp - p) * 240 / span
+    } else {
+        (v - ramp) * 240 / span
+    };
     Hsv::new((sector * 43 + remainder / 6).min(255) as u8, s, v as u8)
 }
 

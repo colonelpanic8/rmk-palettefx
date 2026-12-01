@@ -2,6 +2,7 @@
 //! compiles RGB Studio effects. micromath trades a little precision for
 //! size, so colours may differ slightly; whether a key is lit may not.
 
+#[rustfmt::skip]
 #[path = "fixtures/programs.rs"]
 mod fixtures;
 
@@ -14,15 +15,28 @@ const TOLERANCE: i32 = 6;
 fn programs_render_what_the_reference_vm_renders() {
     let mut failures = 0;
     for fixture in fixtures::FIXTURES {
-        let program = Program::load(fixture.program).unwrap_or_else(|e| panic!("{}: {e:?}", fixture.name));
+        let program =
+            Program::load(fixture.program).unwrap_or_else(|e| panic!("{}: {e:?}", fixture.name));
         for sample in fixture.samples.iter().filter(|sample| !sample.fragile) {
-            let got = program.eval(sample.nx, sample.ny, sample.t).map_or([0, 0, 0], |c| {
-                [(c.r * c.a).round() as u8, (c.g * c.a).round() as u8, (c.b * c.a).round() as u8]
-            });
-            let off = (0..3).map(|i| (got[i] as i32 - sample.rgb[i] as i32).abs()).max().unwrap();
+            let got = program
+                .eval(sample.nx, sample.ny, sample.t)
+                .map_or([0, 0, 0], |c| {
+                    [
+                        (c.r * c.a).round() as u8,
+                        (c.g * c.a).round() as u8,
+                        (c.b * c.a).round() as u8,
+                    ]
+                });
+            let off = (0..3)
+                .map(|i| (got[i] as i32 - sample.rgb[i] as i32).abs())
+                .max()
+                .unwrap();
             if off > TOLERANCE {
                 failures += 1;
-                println!("{} at ({}, {}, {}): got {got:?}, want {:?}", fixture.name, sample.nx, sample.ny, sample.t, sample.rgb);
+                println!(
+                    "{} at ({}, {}, {}): got {got:?}, want {:?}",
+                    fixture.name, sample.nx, sample.ny, sample.t, sample.rgb
+                );
             }
         }
     }
