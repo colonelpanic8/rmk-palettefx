@@ -1,6 +1,6 @@
 //! The interpreter against samples from Rynkbench's reference VM, which
-//! compiles RGB Studio effects. micromath trades a little precision for
-//! size, so colours may differ slightly; whether a key is lit may not.
+//! compiles RGB Studio effects. That VM rounds to f32 but runs JavaScript's
+//! f64 maths, so colours may differ slightly; whether a key is lit may not.
 
 #[rustfmt::skip]
 #[path = "fixtures/programs.rs"]
