@@ -47,6 +47,8 @@ pub struct FrameParams<'p> {
     /// another node re-anchors to it, so this can step backward. Effects that
     /// carry timestamps between frames must cope -- see [`clock_rewound`].
     pub timer_ms: u32,
+    /// The uploaded effect program the Custom effect runs, when one is loaded.
+    pub program: Option<&'p crate::program::Program>,
 }
 
 /// A backward step larger than this is a re-anchored clock rather than noise.

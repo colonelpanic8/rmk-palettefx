@@ -72,9 +72,60 @@ pub fn hsv_to_rgb(hsv: Hsv) -> Rgb {
     }
 }
 
+/// The inverse of [`hsv_to_rgb`], as near as 8 bits allow: the hue sector
+/// comes from which channel is highest and lowest, the place inside it from
+/// the ramping channel.
+pub fn rgb_to_hsv(rgb: Rgb) -> Hsv {
+    let (r, g, b) = (rgb.r as u32, rgb.g as u32, rgb.b as u32);
+    let v = r.max(g).max(b);
+    let p = r.min(g).min(b);
+    if v == 0 || v == p {
+        return Hsv::new(0, 0, v as u8);
+    }
+    let s = (255 - (p * 256 / v).min(255)) as u8;
+    let span = v - p;
+    // Rising sectors ramp from p to v, falling ones from v to p.
+    let (sector, rising, ramp) = if r == v && b == p {
+        (0, true, g)
+    } else if g == v && b == p {
+        (1, false, r)
+    } else if g == v && r == p {
+        (2, true, b)
+    } else if b == v && r == p {
+        (3, false, g)
+    } else if b == v && g == p {
+        (4, true, r)
+    } else {
+        (5, false, b)
+    };
+    let remainder = if rising {
+        (ramp - p) * 240 / span
+    } else {
+        (v - ramp) * 240 / span
+    };
+    Hsv::new((sector * 43 + remainder / 6).min(255) as u8, s, v as u8)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rgb_to_hsv_round_trips_closely() {
+        let mut worst = 0i32;
+        for r in (0..=255).step_by(15) {
+            for g in (0..=255).step_by(15) {
+                for b in (0..=255).step_by(15) {
+                    let back = hsv_to_rgb(rgb_to_hsv(Rgb::new(r as u8, g as u8, b as u8)));
+                    for (x, y) in [(back.r, r), (back.g, g), (back.b, b)] {
+                        worst = worst.max((x as i32 - y as i32).abs());
+                    }
+                }
+            }
+        }
+        // hsv_to_rgb itself shifts by 8 bits and steps hue in sixths of a sector.
+        assert!(worst <= 20, "worst channel error {worst}");
+    }
 
     #[test]
     fn rgb_blend_preserves_exact_endpoints() {

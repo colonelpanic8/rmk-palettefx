@@ -22,6 +22,7 @@ they have wired up. This crate is MCU, HAL, and driver agnostic.
 - Keyfall
 - Shockwave
 - Comet
+- Custom (an uploaded effect program; feature `program`)
 
 ### Typing-reactive effects
 
@@ -88,6 +89,19 @@ These starting points exercise the main variants:
 | Converge singleton | 1 | 16 | 8 | 56 | 1 |
 | Fast outward | 2 | 16 | 8 | 56 | 4 |
 | Quick collapse | 3 | 14 | 8 | 40 | 4 |
+
+### Custom (feature `program`)
+
+Custom runs an uploaded effect program instead of a built-in effect: small
+bytecode, compiled by a host from an [RGB Studio](https://moosylog.github.io/rgb_studio/)
+ambient effect, that gives each LED a colour from its place on the board and
+the time. `program::Program::load` validates one; with `rmk-lighting`, a
+board loads programs into a `ProgramSlot` and hands it to the source with
+`PaletteFxSource::with_program_slot`, and each source renders from its own
+copy so rendering never holds the slot's lock. The format and instruction
+set are documented in `src/program.rs`. The shared speed control scales the
+program's time (`128` is real time) and brightness scales its colour; as an
+overlay, the program's opacity is its coverage.
 
 ## Reference consumer
 
