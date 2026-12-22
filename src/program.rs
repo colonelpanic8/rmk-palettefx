@@ -502,7 +502,7 @@ pub fn render<L: crate::layout::LedLayout>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::op::*;
     use super::*;
 
@@ -525,7 +525,7 @@ mod tests {
         out
     }
 
-    fn load(consts: &[f32], locals: u8, code: &[u8]) -> Result<Program, ProgramError> {
+    pub(crate) fn load(consts: &[f32], locals: u8, code: &[u8]) -> Result<Program, ProgramError> {
         let bytes = program(consts, locals, 0, code);
         let len = HEADER + consts.len() * 4 + code.len();
         Program::load(&bytes[..len])

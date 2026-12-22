@@ -824,7 +824,60 @@ mod tests {
         assert!(HITS.record(0));
         hit.tick_frame(60_000);
 
+        // At the start of the attack the first palette colour can round to black.
+        hit.tick_frame(60_300);
+        baseline.tick_frame(60_300);
         assert_ne!(hit.frame, baseline.frame);
+        hit.tick_frame(63_000);
+        baseline.tick_frame(63_000);
+        assert_eq!(hit.frame, baseline.frame);
+    }
+
+    #[cfg(feature = "program")]
+    #[test]
+    fn custom_refreshes_each_source_on_install_replacement_and_clear() {
+        use crate::program::op::{CONST, DUP, INPUT, MUL, RET_RGBA};
+
+        static SLOT: ProgramSlot = ProgramSlot::new();
+        let source = || {
+            PaletteFxSource::<_, 2, 1>::new(
+                SliceLayout::new(&[(0, 255), (255, 0)]),
+                &NO_HITS,
+                PaletteFxConfig {
+                    initial_effect: Effect::<1>::CUSTOM_INDEX,
+                    ..PaletteFxConfig::default()
+                },
+            )
+            .with_program_slot(&SLOT)
+        };
+        let mut left = source();
+        // Red scales with X, then Y. Green and blue are zero.
+        let code = [INPUT, 0, CONST, 0, MUL, CONST, 1, DUP, CONST, 2, RET_RGBA];
+        let install = |instructions: &[u8]| {
+            let program = crate::program::tests::load(&[255.0, 0.0, 1.0], 0, instructions).unwrap();
+            SLOT.install(program.bytes()).unwrap();
+        };
+        install(&code);
+        let mut right = source();
+        let red = Rgb::new(255, 0, 0);
+        let off = Rgb::default();
+        for source in [&mut left, &mut right] {
+            source.tick_frame(40);
+            assert_eq!(source.frame, [off, red]);
+        }
+        let mut replacement = code;
+        replacement[1] = 1;
+        install(&replacement);
+        assert!(SLOT.install(b"invalid").is_err());
+        for source in [&mut left, &mut right] {
+            source.tick_frame(80);
+            assert_eq!(source.frame, [red, off]);
+        }
+        SLOT.install(&[]).unwrap();
+        for source in [&mut left, &mut right] {
+            source.tick_frame(120);
+            assert_eq!(source.frame, [off; 2]);
+        }
     }
 
     #[test]
